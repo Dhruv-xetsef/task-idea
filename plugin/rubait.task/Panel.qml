@@ -28,6 +28,8 @@ Panel {
   readonly property var nextTask: statusData ? statusData.next : null
 
   property string feedback: ""
+  property string captureParentUuid: ""
+  property string captureParentLabel: ""
   property bool busy: false
   property bool closeOnSuccess: false
 
@@ -53,6 +55,8 @@ Panel {
 
   function open() {
     feedback = ""
+    captureParentUuid = ""
+    captureParentLabel = ""
     if (hostWidget) hostWidget.refreshStatus()
     root.controller.show()
     Qt.callLater(function() {
@@ -88,7 +92,13 @@ Panel {
     if (!f) return
     var line = f.text.trim()
     if (!line) { root.close(); return }
-    runTq(["add", line], false)
+    if (root.captureParentUuid) {
+      if (!/^(p:|t:|i:|>)\s/.test(line) && line !== "p:" && line !== "t:")
+        line = "t: " + line
+      runTq(["add", line, "--parent", root.captureParentUuid], false)
+    } else {
+      runTq(["add", line], false)
+    }
   }
 
   Process {
@@ -157,7 +167,12 @@ Panel {
               root.capture()
               event.accepted = true
             } else if (event.key === Qt.Key_Escape) {
-              root.close()
+              if (root.captureParentUuid) {
+                root.captureParentUuid = ""
+                root.captureParentLabel = ""
+              } else {
+                root.close()
+              }
               event.accepted = true
             }
           }
@@ -167,7 +182,10 @@ Panel {
           textFormat: Text.PlainText
           width: parent.width
           wrapMode: Text.Wrap
-          text: root.feedback || strings.t("hint")
+          text: root.feedback || (root.captureParentUuid
+            ? strings.t("addingUnder") + " " + root.captureParentLabel +
+              " — " + strings.t("escClears")
+            : strings.t("hint"))
           color: Qt.darker(root.bar ? root.bar.foreground : Commons.Color.foreground, 1.4)
           font.family: root.bar ? root.bar.fontFamily : Style.font.family
           font.pixelSize: Style.font.bodySmall
@@ -202,21 +220,120 @@ Panel {
           font.pixelSize: Style.font.body
         }
 
-        Text {
-          textFormat: Text.PlainText
+        Column {
           width: parent.width
-          wrapMode: Text.Wrap
-          visible: root.statusData && root.statusData.recent_ideas && root.statusData.recent_ideas.length > 0
-          text: {
-            if (!root.statusData || !root.statusData.recent_ideas) return ""
-            var lines = ["Inbox (" + root.statusData.counts.ideas + "):"]
-            for (var i = 0; i < root.statusData.recent_ideas.length; i++)
-              lines.push("  ? " + root.statusData.recent_ideas[i].description)
-            return lines.join("\n")
+          spacing: Style.space(4)
+          visible: root.statusData && root.statusData.recent_ideas
+            && root.statusData.recent_ideas.length > 0
+
+          Text {
+            textFormat: Text.PlainText
+            text: root.statusData ? "Inbox (" + root.statusData.counts.ideas + ")" : ""
+            color: Qt.darker(root.bar ? root.bar.foreground : Commons.Color.foreground, 1.25)
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
           }
-          color: Qt.darker(root.bar ? root.bar.foreground : Commons.Color.foreground, 1.25)
-          font.family: root.bar ? root.bar.fontFamily : Style.font.family
-          font.pixelSize: Style.font.bodySmall
+
+          Repeater {
+            model: root.statusData ? root.statusData.recent_ideas : []
+
+            Row {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+
+              Text {
+                textFormat: Text.PlainText
+                text: "? " + modelData.description
+                width: parent.width - Style.space(210)
+                elide: Text.ElideRight
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.bar ? root.bar.foreground : Commons.Color.foreground
+                font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Button {
+                text: "→ " + strings.t("project")
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.runTq(["promote", modelData.uuid, "--to", "proj"], false)
+              }
+
+              Button {
+                text: "→ " + strings.t("task")
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.runTq(["promote", modelData.uuid, "--to", "task"], false)
+              }
+
+              Button {
+                text: "✕"
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.runTq(["delete", modelData.uuid], false)
+              }
+            }
+          }
+        }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(4)
+          visible: root.statusData && root.statusData.projects
+            && root.statusData.projects.length > 0
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("projects")
+            color: Qt.darker(root.bar ? root.bar.foreground : Commons.Color.foreground, 1.25)
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+
+          Repeater {
+            model: root.statusData ? root.statusData.projects : []
+
+            Row {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+
+              Text {
+                textFormat: Text.PlainText
+                text: "# " + modelData.description +
+                  " (" + modelData.open_children + ")"
+                width: parent.width - Style.space(150)
+                elide: Text.ElideRight
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.bar ? root.bar.foreground : Commons.Color.foreground
+                font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Button {
+                text: "+ " + strings.t("task")
+                bordered: true
+                enabled: !root.busy
+                onClicked: {
+                  root.captureParentUuid = modelData.uuid
+                  root.captureParentLabel = modelData.description
+                  root.feedback = ""
+                  var f = panel.loadedContent ? panel.loadedContent.captureField : null
+                  if (f) f.forceActiveFocus()
+                }
+              }
+
+              Button {
+                text: "→ " + strings.t("task")
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.runTq(["promote", modelData.uuid, "--to", "task"], false)
+              }
+            }
+          }
         }
 
         Row {

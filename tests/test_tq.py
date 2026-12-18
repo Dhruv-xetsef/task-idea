@@ -465,6 +465,51 @@ class TestIntegration(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("cannot sit under", r.stderr)
 
+    def test_promote_idea_to_project_to_task(self):
+        self.ok("add", "rough", "idea")
+        r = self.ok("promote", "rough idea")
+        self.assertIn("project: rough idea", r.stdout)
+        self.assertEqual(self.export()["rough idea"]["kind"], "proj")
+        # status lists it as a project with no open children
+        status = json.loads(self.ok("status").stdout)
+        self.assertEqual([p["description"] for p in status["projects"]],
+                         ["rough idea"])
+        self.assertEqual(status["projects"][0]["open_children"], 0)
+        r = self.ok("promote", "rough idea", "--purpose", "ship it")
+        self.assertIn("task: rough idea", r.stdout)
+        t = self.export()["rough idea"]
+        self.assertEqual(t["kind"], "task")
+        self.assertEqual(t["purpose"], "ship it")
+
+    def test_promote_rejected_when_children_would_break(self):
+        self.make_hierarchy()  # idea > project > tasks
+        r = self.tq_run("promote", "big idea")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot promote", r.stderr)
+        self.assertEqual(self.export()["big idea"]["kind"], "idea")
+
+    def test_delete_refuses_open_children_then_cascade(self):
+        self.make_hierarchy()
+        r = self.tq_run("delete", "the project")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--cascade", r.stderr)
+        r = self.ok("delete", "the project", "--cascade")
+        self.assertIn("deleted: the project", r.stdout)
+        remaining = self.export()
+        self.assertEqual(remaining["the project"]["status"], "deleted")
+        self.assertEqual(remaining["first task"]["status"], "deleted")
+        self.assertEqual(remaining["big idea"]["status"], "pending")
+
+    def test_attached_capture_prefixes(self):
+        self.ok("add", "t:bruh")
+        self.assertEqual(self.export()["bruh"]["kind"], "task")
+        self.ok("add", "p:sidequest")
+        self.assertEqual(self.export()["sidequest"]["kind"], "proj")
+        self.ok("start", "bruh")
+        self.ok("add", ">sub-bruh")
+        sub = self.export()["sub-bruh"]
+        self.assertEqual(sub["kind"], "task")
+        self.assertEqual(sub["parentuuid"], self.export()["bruh"]["uuid"])
 
 if __name__ == "__main__":
     unittest.main()

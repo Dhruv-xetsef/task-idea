@@ -300,15 +300,25 @@ def cmd_add(args):
     parent = None
 
     # Capture grammar prefixes on the first word: p: t: i: >
+    # Attached forms count too (t:bruh, >subtask) — real captures
+    # showed people type them without the space.
     if words:
         first = words[0]
         prefix_map = {"p:": "proj", "t:": "task", "i:": "idea"}
+        attached = next((pre for pre in prefix_map
+                         if first.startswith(pre) and len(first) > 2), None)
         if first in prefix_map:
             kind = kind or prefix_map[first]
             words = words[1:]
-        elif first == ">":
+        elif attached:
+            kind = kind or prefix_map[attached]
+            words = [first[2:]] + words[1:]
+        elif first == ">" or (first.startswith(">") and len(first) > 1):
+            if len(first) > 1:
+                words = [first[1:]] + words[1:]
+            else:
+                words = words[1:]
             kind = kind or "task"
-            words = words[1:]
             active = [t for t in tasks if t.get("start") and t.get("status") == "pending"]
             if not active:
                 raise TqError("'>' nests under the active task, but none is active")
@@ -398,10 +408,19 @@ def cmd_status(args):
     cands = next_candidates(tasks, now)
     ideas = [t for t in tasks if kind_of(t) == "idea" and t.get("status") == "pending"]
     ideas.sort(key=lambda t: t.get("entry") or "", reverse=True)
+    kids = children_map(tasks)
+    projects = [t for t in tasks if kind_of(t) == "proj" and t.get("status") == "pending"]
+    projects.sort(key=lambda t: t.get("entry") or "")
+    project_rows = []
+    for proj in projects:
+        row = task_summary(proj, by_uuid, now)
+        row["open_children"] = len(unfinished_children(proj, kids))
+        project_rows.append(row)
     status = {
         "active": [task_summary(t, by_uuid, now) for t in active],
         "next": task_summary(cands[0], by_uuid, now) if cands else None,
         "recent_ideas": [task_summary(t, by_uuid, now) for t in ideas[:5]],
+        "projects": project_rows,
         "counts": {
             "ideas": sum(1 for t in tasks if kind_of(t) == "idea" and t.get("status") == "pending"),
             "projects": sum(1 for t in tasks if kind_of(t) == "proj" and t.get("status") == "pending"),
@@ -504,6 +523,69 @@ def cmd_done(args):
     return 0
 
 
+def cmd_promote(args):
+    """Change a node's kind in place (triage): idea -> proj/task,
+    proj -> task. The link to its parent and every existing child
+    must stay legal under the hierarchy matrix."""
+    tasks = export_tasks()
+    by_uuid = index(tasks)
+    target = resolve_selector(tasks, args.selector)
+    current = kind_of(target)
+    order = {"idea": 0, "proj": 1, "task": 2}
+    new_kind = args.to or ("proj" if current == "idea" else "task")
+    if order[new_kind] <= order[current]:
+        raise TqError(f"cannot promote a {current} to {new_kind}")
+    parent_uuid = target.get("parentuuid")
+    if parent_uuid and parent_uuid in by_uuid:
+        validate_parent(new_kind, by_uuid[parent_uuid])
+    for child in children_map(tasks).get(target["uuid"], []):
+        if child.get("status") != "pending":
+            continue
+        if new_kind not in ALLOWED_PARENTS[kind_of(child)]:
+            raise TqError(
+                f"cannot promote to {new_kind}: child {child['description']!r} "
+                f"is a {kind_of(child)}, which cannot sit under a {new_kind}"
+            )
+    modify = [target["uuid"], "modify", f"kind:{new_kind}"]
+    if args.purpose:
+        modify.append(f"purpose:{args.purpose}")
+    run_task(modify)
+    after = export_tasks()
+    promoted = index(after)[target["uuid"]]
+    print(describe(promoted, index(after)))
+    return 0
+
+
+def cmd_delete(args):
+    tasks = export_tasks()
+    target = resolve_selector(tasks, args.selector)
+    kids = [c for c in children_map(tasks).get(target["uuid"], [])
+            if c.get("status") == "pending"]
+    if kids and not args.cascade:
+        names = "; ".join(c["description"] for c in kids[:5])
+        raise TqError(
+            f"{target['description']!r} has {len(kids)} open child(ren): {names}. "
+            "Use --cascade to delete the subtree."
+        )
+    # Delete descendants first so no orphan is ever left behind.
+    order = []
+    stack = [target]
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if node["uuid"] in seen:
+            continue
+        seen.add(node["uuid"])
+        order.append(node)
+        stack.extend(children_map(tasks).get(node["uuid"], []))
+    for node in reversed(order):
+        if node.get("status") == "pending":
+            run_task([node["uuid"], "delete"])
+    print(f"deleted: {target['description']}"
+          + (f" (+{len(order) - 1} descendant(s))" if len(order) > 1 else ""))
+    return 0
+
+
 def cmd_doctor(args):
     try:
         r = subprocess.run([task_bin(), "--version"], capture_output=True, text=True)
@@ -602,6 +684,17 @@ def main(argv=None):
         sp = sub.add_parser(name, help=helptext)
         sp.add_argument("selector")
         sp.set_defaults(fn=fn)
+
+    pr = sub.add_parser("promote", help="triage: idea -> project/task, project -> task")
+    pr.add_argument("selector")
+    pr.add_argument("--to", choices=["proj", "task"])
+    pr.add_argument("--purpose")
+    pr.set_defaults(fn=cmd_promote)
+
+    de = sub.add_parser("delete", help="delete a node (refuses open children unless --cascade)")
+    de.add_argument("selector")
+    de.add_argument("--cascade", action="store_true")
+    de.set_defaults(fn=cmd_delete)
 
     st = sub.add_parser("stop", help="stop a task (default: the active one)")
     st.add_argument("selector", nargs="?")

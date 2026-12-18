@@ -11,13 +11,12 @@ task hierarchy, purpose, ancestry, and the `next` rule. Not a
 conventional to-do list. The `tq` core (Python 3 stdlib + Taskwarrior)
 runs on any Linux; the bar widget / capture panel is Omarchy-specific.
 
-**Status (2026-12-17):** working v1, live and installed on the owner's
+**Status (2026-12-18):** working v1, live and installed on the owner's
 Omarchy PC. `Super+N` capture panel + bar widget, `tq` CLI, time-log
-hook; 27/27 tests passing with Taskwarrior integration enabled (18 unit +
-9 integration; unit-only runs skip the integration tests). The
-capture-feedback fix (panel stays open with the inbox list updated) is
-implemented-pending the owner's retest via Moonlight — not yet
-confirmed in daily use. See [docs/HISTORY.md](docs/HISTORY.md) for
+hook; 31/31 tests passing with Taskwarrior integration enabled (18 unit +
+13 integration; unit-only runs skip the integration tests).
+Capture is confirmed in daily use; the panel also triages the inbox
+(promote idea -> project/task, delete, add task under a project). See [docs/HISTORY.md](docs/HISTORY.md) for
 verification detail.
 
 ## Quickstart
@@ -179,13 +178,17 @@ tq tree            # bird's-eye hierarchy
 tq start "first task"   # stops any other active task
 tq stop
 tq done "first task"    # completes, then shows next
+tq promote "big idea"   # triage: idea -> project (again -> task)
+tq promote "big idea" --to task --purpose "ship it"
+tq delete "stale idea"  # refuses open children unless --cascade
 tq status          # active + next + counts as JSON (bar widget feed)
 tq doctor          # hierarchy integrity check
 ```
 
 Selectors are a uuid, a numeric id, or a unique description substring.
 Capture grammar: plain text = idea, `p:` project, `t:` task, `i:` idea,
-`>` nest under the active task. Taskwarrior tokens (`due:`, `wait:`,
+`>` nest under the active task. Attached forms (`t:bruh`, `>subtask`)
+count too. Taskwarrior tokens (`due:`, `wait:`,
 `scheduled:`, `recur:`, `priority:`, `project:`, `depends:`, `+tag`)
 pass through untouched.
 
