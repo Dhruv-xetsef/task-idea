@@ -13,8 +13,8 @@ runs on any Linux; the bar widget / capture panel is Omarchy-specific.
 
 **Status (2026-12-18):** working v1, live and installed on the owner's
 Omarchy PC. `Super+N` capture panel + bar widget, `tq` CLI, time-log
-hook; 31/31 tests passing with Taskwarrior integration enabled (18 unit +
-13 integration; unit-only runs skip the integration tests).
+hook; 32/32 tests passing with Taskwarrior integration enabled (18 unit +
+14 integration; unit-only runs skip the integration tests).
 Capture is confirmed in daily use; the panel also triages the inbox
 (promote idea -> project/task, delete, add task under a project). See [docs/HISTORY.md](docs/HISTORY.md) for
 verification detail.
@@ -188,7 +188,24 @@ tq doctor          # hierarchy integrity check
 Selectors are a uuid, a numeric id, or a unique description substring.
 Capture grammar: plain text = idea, `p:` project, `t:` task, `i:` idea,
 `>` nest under the active task. Attached forms (`t:bruh`, `>subtask`)
-count too. Taskwarrior tokens (`due:`, `wait:`,
+count too.
+
+Every node has a git-style **short id** (first 6 chars of its uuid,
+shown in `tq tree` and the panel; any unique 4+ char prefix works as
+a selector everywhere, unlike Taskwarrior's shifting numeric ids).
+Parent grammar — build a whole tree with nothing active:
+
+```bash
+tq add "big idea"            # idea a1b2c3
+tq add p@a1b2c3: the project # project under that idea
+tq add @d4e5f6: first task   # kind inferred from parent (proj -> task)
+tq add >9a8b7c: subtask      # subtask of any task, active or not,
+tq add >6f5e4d: deeper       # nested without limit
+tq add t@a1b2c3: nope        # rejected: task cannot sit under idea
+```
+
+In the panel, the `+` button on any idea/project/task row sets it as
+the capture parent (default kind: idea -> project, else task). Taskwarrior tokens (`due:`, `wait:`,
 `scheduled:`, `recur:`, `priority:`, `project:`, `depends:`, `+tag`)
 pass through untouched.
 

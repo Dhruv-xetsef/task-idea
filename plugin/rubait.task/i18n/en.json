@@ -14,5 +14,7 @@
   "task": "task",
   "projects": "Projects",
   "addingUnder": "Adding task under",
-  "escClears": "Esc clears"
+  "escClears": "Esc clears",
+  "tasks": "Tasks",
+  "subtask": "subtask"
 }

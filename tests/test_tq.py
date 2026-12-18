@@ -316,7 +316,7 @@ class TestIntegration(unittest.TestCase):
         self.ok("add", "t:", "finished", "task", "--parent", "the project")
         self.ok("done", "finished task")
         self.ok("start", "first task")
-        ids = {d: t.get("id") for d, t in self.export().items()}
+        ids = {d: t["uuid"][:6] for d, t in self.export().items()}
 
         out = self.ok("tree").stdout.splitlines()
         self.assertEqual(out, [
@@ -329,7 +329,7 @@ class TestIntegration(unittest.TestCase):
         out = self.ok("tree", "--all").stdout
         self.assertIn("finished task  [completed]", out)
         # Completed tasks have no working-set id; they nest like the rest.
-        self.assertIn("    -  finished task", out)
+        self.assertRegex(out, r"    - [0-9a-f]{6} finished task")
 
     def test_stop_without_selector(self):
         r = self.ok("stop")
@@ -360,7 +360,7 @@ class TestIntegration(unittest.TestCase):
                          ["first task", "medium task"])
         first = shown[0]
         self.assertEqual(set(first), {
-            "uuid", "id", "kind", "description", "purpose", "priority",
+            "uuid", "short_id", "id", "kind", "description", "purpose", "priority",
             "due", "estimate_min", "active", "elapsed_sec", "ancestry"})
         self.assertEqual(first["kind"], "task")
         self.assertEqual(first["priority"], "H")
@@ -510,6 +510,31 @@ class TestIntegration(unittest.TestCase):
         sub = self.export()["sub-bruh"]
         self.assertEqual(sub["kind"], "task")
         self.assertEqual(sub["parentuuid"], self.export()["bruh"]["uuid"])
+
+    def test_parent_grammar_and_short_ids(self):
+        self.ok("add", "root", "idea")
+        idea = self.export()["root idea"]
+        sid = idea["uuid"][:6]
+        # p@SEL: project under the idea, by short id
+        self.ok("add", f"p@{sid}:", "child", "project")
+        proj = self.export()["child project"]
+        self.assertEqual(proj["kind"], "proj")
+        self.assertEqual(proj["parentuuid"], idea["uuid"])
+        # @SEL: kind inferred (project -> task), numeric id selector
+        self.ok("add", f"@{proj['id']}:", "first", "job")
+        job = self.export()["first job"]
+        self.assertEqual(job["kind"], "task")
+        self.assertEqual(job["parentuuid"], proj["uuid"])
+        # >SEL: subtask of a non-active task, then nest one deeper
+        self.ok("add", f">{job['uuid'][:6]}:", "sub", "job")
+        sub = self.export()["sub job"]
+        self.assertEqual(sub["parentuuid"], job["uuid"])
+        self.ok("add", f">{sub['uuid'][:6]}:deep", "job")
+        self.assertEqual(self.export()["deep job"]["parentuuid"], sub["uuid"])
+        # short id works as a selector everywhere; promoting the root
+        # idea must fail because it has a project child
+        r = self.tq_run("promote", sid)
+        self.assertNotEqual(r.returncode, 0)
 
 if __name__ == "__main__":
     unittest.main()

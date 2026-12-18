@@ -19,6 +19,7 @@ Environment:
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -233,12 +234,30 @@ def describe(task, by_uuid):
     return "\n".join(lines)
 
 
+def short_id(task):
+    """Git-style short identifier: first 6 chars of the uuid. Stable
+    forever, unlike Taskwarrior's numeric id which shifts as tasks
+    complete. Any unique prefix of 4+ chars works as a selector."""
+    return (task.get("uuid") or "")[:6]
+
+
 def resolve_selector(tasks, selector):
-    """Selector: full uuid, numeric id, or unique case-insensitive substring
-    of the description among pending tasks."""
+    """Selector: full uuid, unique uuid prefix (4+ hex chars, the
+    short id), numeric id, or unique case-insensitive substring of
+    the description among pending tasks."""
     by_uuid = index(tasks)
     if selector in by_uuid:
         return by_uuid[selector]
+    if re.fullmatch(r"[0-9a-fA-F]{4,}", selector):
+        prefix = selector.lower()
+        matches = [t for t in tasks
+                   if (t.get("uuid") or "").lower().startswith(prefix)
+                   and t.get("status") == "pending"]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            names = "; ".join(f"{short_id(t)}: {t['description']}" for t in matches[:8])
+            raise TqError(f"short id {selector!r} is ambiguous: {names}")
     if selector.isdigit():
         for t in tasks:
             if t.get("id") == int(selector) and t.get("status") == "pending":
@@ -299,15 +318,36 @@ def cmd_add(args):
     tasks = export_tasks()
     parent = None
 
-    # Capture grammar prefixes on the first word: p: t: i: >
-    # Attached forms count too (t:bruh, >subtask) — real captures
-    # showed people type them without the space.
+    # Capture grammar, first token:
+    #   plain text          inbox idea (independent)
+    #   p:/t:/i: text       project/task/idea, independent
+    #   p@SEL: t@SEL: i@SEL:  under parent SEL (numeric id or short id)
+    #   @SEL: text          under SEL, kind inferred from the parent
+    #                       (idea -> project, project/task -> task)
+    #   > text              subtask of the active task
+    #   >SEL: text          subtask of SEL, active or not, any depth
+    # Attached forms count too (t:bruh, t@3:bruh, >subtask).
     if words:
         first = words[0]
         prefix_map = {"p:": "proj", "t:": "task", "i:": "idea"}
+        m = re.match(r"^([pti])@([0-9a-zA-Z-]+):(.*)$", first)
+        m_at = re.match(r"^@([0-9a-zA-Z-]+):(.*)$", first)
+        m_sub = re.match(r"^>([0-9a-zA-Z-]+):(.*)$", first)
         attached = next((pre for pre in prefix_map
                          if first.startswith(pre) and len(first) > 2), None)
-        if first in prefix_map:
+        if m:
+            kind = kind or prefix_map[m.group(1) + ":"]
+            parent = resolve_selector(tasks, m.group(2))
+            words = ([m.group(3)] if m.group(3) else []) + words[1:]
+        elif m_at:
+            parent = resolve_selector(tasks, m_at.group(1))
+            kind = kind or ("proj" if kind_of(parent) == "idea" else "task")
+            words = ([m_at.group(2)] if m_at.group(2) else []) + words[1:]
+        elif m_sub:
+            kind = kind or "task"
+            parent = resolve_selector(tasks, m_sub.group(1))
+            words = ([m_sub.group(2)] if m_sub.group(2) else []) + words[1:]
+        elif first in prefix_map:
             kind = kind or prefix_map[first]
             words = words[1:]
         elif attached:
@@ -321,7 +361,8 @@ def cmd_add(args):
             kind = kind or "task"
             active = [t for t in tasks if t.get("start") and t.get("status") == "pending"]
             if not active:
-                raise TqError("'>' nests under the active task, but none is active")
+                raise TqError("'>' nests under the active task, but none is active; "
+                              "use >SEL: to nest under any task by id")
             active.sort(key=lambda t: t["start"], reverse=True)
             parent = active[0]
 
@@ -383,6 +424,7 @@ def task_summary(t, by_uuid, now=None):
     start = parse_tw_date(t.get("start"))
     return {
         "uuid": t.get("uuid"),
+        "short_id": short_id(t),
         "id": t.get("id"),
         "kind": kind_of(t),
         "description": t.get("description"),
@@ -421,6 +463,10 @@ def cmd_status(args):
         "next": task_summary(cands[0], by_uuid, now) if cands else None,
         "recent_ideas": [task_summary(t, by_uuid, now) for t in ideas[:5]],
         "projects": project_rows,
+        "tasks": [task_summary(t, by_uuid, now) for t in
+                  sorted((t for t in tasks if kind_of(t) == "task"
+                          and t.get("status") == "pending"),
+                         key=lambda t: t.get("entry") or "")[:8]],
         "counts": {
             "ideas": sum(1 for t in tasks if kind_of(t) == "idea" and t.get("status") == "pending"),
             "projects": sum(1 for t in tasks if kind_of(t) == "proj" and t.get("status") == "pending"),
@@ -465,7 +511,7 @@ def cmd_tree(args):
             extra.append("blocked")
         suffix = f"  [{', '.join(extra)}]" if extra else ""
         purpose = f"  -- {t['purpose']}" if t.get("purpose") else ""
-        print(f"{'  ' * depth}{mark} {t.get('id') or ''} {t['description']}{suffix}{purpose}")
+        print(f"{'  ' * depth}{mark} {short_id(t)} {t['description']}{suffix}{purpose}")
         for c in sorted(kids.get(t["uuid"], []), key=sort_key):
             if c["uuid"] in visible_ids:
                 render(c, depth + 1, seen)

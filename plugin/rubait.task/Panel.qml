@@ -30,6 +30,7 @@ Panel {
   property string feedback: ""
   property string captureParentUuid: ""
   property string captureParentLabel: ""
+  property string captureParentKind: ""
   property bool busy: false
   property bool closeOnSuccess: false
 
@@ -57,6 +58,7 @@ Panel {
     feedback = ""
     captureParentUuid = ""
     captureParentLabel = ""
+    captureParentKind = ""
     if (hostWidget) hostWidget.refreshStatus()
     root.controller.show()
     Qt.callLater(function() {
@@ -87,14 +89,24 @@ Panel {
     actionProc.running = true
   }
 
+  function setCaptureParent(task) {
+    captureParentUuid = task.uuid
+    captureParentLabel = task.short_id + " " + task.description
+    captureParentKind = task.kind
+    feedback = ""
+    var f = panel.loadedContent ? panel.loadedContent.captureField : null
+    if (f) f.forceActiveFocus()
+  }
+
   function capture() {
     var f = panel.loadedContent ? panel.loadedContent.captureField : null
     if (!f) return
     var line = f.text.trim()
     if (!line) { root.close(); return }
     if (root.captureParentUuid) {
-      if (!/^(p:|t:|i:|>)\s/.test(line) && line !== "p:" && line !== "t:")
-        line = "t: " + line
+      if (!/^(p:|t:|i:|>)\s/.test(line) && line !== "p:" && line !== "t:"
+          && !/^[pti]@/.test(line) && line.charAt(0) !== "@")
+        line = (root.captureParentKind === "idea" ? "p: " : "t: ") + line
       runTq(["add", line, "--parent", root.captureParentUuid], false)
     } else {
       runTq(["add", line], false)
@@ -170,6 +182,7 @@ Panel {
               if (root.captureParentUuid) {
                 root.captureParentUuid = ""
                 root.captureParentLabel = ""
+                root.captureParentKind = ""
               } else {
                 root.close()
               }
@@ -184,6 +197,7 @@ Panel {
           wrapMode: Text.Wrap
           text: root.feedback || (root.captureParentUuid
             ? strings.t("addingUnder") + " " + root.captureParentLabel +
+              " (" + (root.captureParentKind === "idea" ? "p:" : "t:") + " default)" +
               " — " + strings.t("escClears")
             : strings.t("hint"))
           color: Qt.darker(root.bar ? root.bar.foreground : Commons.Color.foreground, 1.4)
@@ -245,13 +259,20 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: "? " + modelData.description
-                width: parent.width - Style.space(210)
+                text: "? " + modelData.short_id + " " + modelData.description
+                width: parent.width - Style.space(280)
                 elide: Text.ElideRight
                 anchors.verticalCenter: parent.verticalCenter
                 color: root.bar ? root.bar.foreground : Commons.Color.foreground
                 font.family: root.bar ? root.bar.fontFamily : Style.font.family
                 font.pixelSize: Style.font.bodySmall
+              }
+
+              Button {
+                text: "+"
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.setCaptureParent(modelData)
               }
 
               Button {
@@ -303,7 +324,7 @@ Panel {
 
               Text {
                 textFormat: Text.PlainText
-                text: "# " + modelData.description +
+                text: "# " + modelData.short_id + " " + modelData.description +
                   " (" + modelData.open_children + ")"
                 width: parent.width - Style.space(150)
                 elide: Text.ElideRight
@@ -317,13 +338,7 @@ Panel {
                 text: "+ " + strings.t("task")
                 bordered: true
                 enabled: !root.busy
-                onClicked: {
-                  root.captureParentUuid = modelData.uuid
-                  root.captureParentLabel = modelData.description
-                  root.feedback = ""
-                  var f = panel.loadedContent ? panel.loadedContent.captureField : null
-                  if (f) f.forceActiveFocus()
-                }
+                onClicked: root.setCaptureParent(modelData)
               }
 
               Button {
@@ -331,6 +346,57 @@ Panel {
                 bordered: true
                 enabled: !root.busy
                 onClicked: root.runTq(["promote", modelData.uuid, "--to", "task"], false)
+              }
+            }
+          }
+        }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(4)
+          visible: root.statusData && root.statusData.tasks
+            && root.statusData.tasks.length > 0
+
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("tasks")
+            color: Qt.darker(root.bar ? root.bar.foreground : Commons.Color.foreground, 1.25)
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+
+          Repeater {
+            model: root.statusData ? root.statusData.tasks : []
+
+            Row {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+
+              Text {
+                textFormat: Text.PlainText
+                text: "- " + modelData.short_id + " " + modelData.description
+                width: parent.width - Style.space(140)
+                elide: Text.ElideRight
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.bar ? root.bar.foreground : Commons.Color.foreground
+                font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              Button {
+                text: "+ " + strings.t("subtask")
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.setCaptureParent(modelData)
+              }
+
+              Button {
+                text: "▶"
+                bordered: true
+                enabled: !root.busy
+                onClicked: root.runTq(["start", modelData.uuid], true)
               }
             }
           }
